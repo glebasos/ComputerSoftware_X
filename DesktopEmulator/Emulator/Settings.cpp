@@ -402,6 +402,10 @@ void SetDefaultSettings()
     
     // set automatic memory card handling
     Emulator.SetCardHandling( true );
+
+    // performance display off by default
+    AlwaysShowGraph = false;
+    AlwaysShowOverlay = false;
     
     // set default slot for savestates
     SavestatesSlot = 1;
@@ -446,8 +450,8 @@ void LoadSettings( const string& FilePath )
         // check document version number
         int Version = GetRequiredIntegerAttribute( SettingsRoot, "version" );
         
-        if( Version < 1 || Version > 6 )
-          THROW( "Document version number is" + to_string( Version ) + ", only versions 1 through 6 are supported" );
+        if( Version < 1 || Version > 7 )
+          THROW( "Document version number is" + to_string( Version ) + ", only versions 1 through 7 are supported" );
         
         // load language settings (optional)
         XMLElement* LanguageElement = SettingsRoot->FirstChildElement( "language" );
@@ -565,6 +569,17 @@ void LoadSettings( const string& FilePath )
         // we need to detect joysticks and assign them to gamepads
         Gamepads.AssignInputDevices();
         
+        // read performance display settings (optional; absent in older files)
+        AlwaysShowGraph = false;
+        AlwaysShowOverlay = false;
+        XMLElement* PerfElement = SettingsRoot->FirstChildElement( "performance-display" );
+
+        if( PerfElement )
+        {
+            AlwaysShowGraph = GetRequiredYesNoAttribute( PerfElement, "graph" );
+            AlwaysShowOverlay = GetRequiredYesNoAttribute( PerfElement, "overlay" );
+        }
+
         // read memory card handling mode (optional)
         XMLElement* MemCardElement = SettingsRoot->FirstChildElement( "memory-card" );
         
@@ -666,7 +681,7 @@ void SaveSettings( const string& FilePath )
         // create a document and its root element
         XMLDocument CreatedDoc;
         XMLElement* SettingsRoot = CreatedDoc.NewElement( "settings" );
-        SettingsRoot->SetAttribute( "version", 6 );
+        SettingsRoot->SetAttribute( "version", 7 );
         CreatedDoc.LinkEndChild( SettingsRoot );
         
         // save language
@@ -724,6 +739,12 @@ void SaveSettings( const string& FilePath )
             SettingsRoot->LinkEndChild( GamepadElement );
         }
         
+        // save performance display settings
+        XMLElement* PerfElement = CreatedDoc.NewElement( "performance-display" );
+        PerfElement->SetAttribute( "graph", AlwaysShowGraph? "yes" : "no" );
+        PerfElement->SetAttribute( "overlay", AlwaysShowOverlay? "yes" : "no" );
+        SettingsRoot->LinkEndChild( PerfElement );
+
         // save memory card handling mode
         XMLElement* MemCardElement = CreatedDoc.NewElement( "memory-card" );
         SettingsRoot->LinkEndChild( MemCardElement );

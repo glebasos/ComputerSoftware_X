@@ -40,6 +40,10 @@ extern std::string LastCartridgeDirectory;
 extern std::string LastMemoryCardDirectory;
 extern int SavestatesSlot;
 
+// performance display settings
+extern bool AlwaysShowGraph;    // keep the CPU/GPU line graph always visible
+extern bool AlwaysShowOverlay;  // keep the whole GUI (menu bar) always visible
+
 
 // =============================================================================
 //      PROGRAM OBJECTS

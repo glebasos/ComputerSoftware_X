@@ -1149,10 +1149,17 @@ void ProcessMenuOptions()
         ImGui::EndMenu();
     }
     
+    // performance display toggles
+    if( ImGui::MenuItem( "Always show graph", nullptr, AlwaysShowGraph, true ) )
+      AlwaysShowGraph = !AlwaysShowGraph;
+
+    if( ImGui::MenuItem( "Always show overlay", nullptr, AlwaysShowOverlay, true ) )
+      AlwaysShowOverlay = !AlwaysShowOverlay;
+
     // allow to take a screenshot only when console is turned on
     if( ImGui::MenuItem( Texts(TextIDs::Options_Screenshot), nullptr, false, Emulator.IsPowerOn() ) )
       GUI_SaveScreenshot();
-    
+
     ImGui::EndMenu();
 }
 
@@ -1321,8 +1328,14 @@ void RenderGUI()
     ImGui_ImplSDL2_NewFrame( Video.GetWindow() );
     ImGui::NewFrame();
     
-    // show the main menu bar
-    if( ImGui::BeginMainMenuBar() )
+    // decide what needs to be on screen this frame:
+    // - the full GUI (menu bar) shows on mouse hover, or always if the overlay toggle is on
+    // - the CPU/GPU graph shows whenever the full GUI shows, or always if its toggle is on
+    bool ShowFullGUI = GUIMustBeDrawn() || AlwaysShowOverlay;
+    bool ShowGraph   = Emulator.IsPowerOn() && (AlwaysShowGraph || ShowFullGUI);
+
+    // show the main menu bar (only as part of the full GUI)
+    if( ShowFullGUI && ImGui::BeginMainMenuBar() )
     {
         // menus
         ProcessMenuConsole();
@@ -1331,23 +1344,32 @@ void RenderGUI()
         ProcessMenuGamepads();
         ProcessMenuOptions();
         ProcessMenuHelp();
-        
+
         // CPU% label
         ProcessLabelCPU();
-        
+
         ImGui::EndMainMenuBar();
     }
+
+    // keep the performance history flowing every frame
     ProcessGraphs();
-    if(Emulator.IsPowerOn())
+
+    // draw the CPU/GPU graph as a fixed, non-interactive corner overlay
+    if( ShowGraph )
     {
-        ImGui::BeginTooltip();
+        ImGui::SetNextWindowPos( ImVec2( 10, 30 ), ImGuiCond_Always );
+        ImGui::SetNextWindowBgAlpha( 0.4f );
+        ImGui::Begin( "PerfGraph", nullptr,
+            ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+            ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing |
+            ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings );
         ImGui::PlotLines("CPU", cpuHistory, numHistory, 0, NULL, 0, 100, ImVec2(200,50));
         ImGui::PlotLines("GPU", gpuHistory, numHistory, 0, NULL, 0, 100, ImVec2(200,50));
-        ImGui::EndTooltip();
+        ImGui::End();
     }
-    
-    // (2) Render imgui
-    if( GUIMustBeDrawn() )
+
+    // (2) Render imgui (all-or-nothing per frame)
+    if( ShowFullGUI || ShowGraph )
     {
         ImGui::Render();
         ImGui_ImplOpenGL3_RenderDrawData( ImGui::GetDrawData() );

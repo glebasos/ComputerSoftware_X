@@ -36,6 +36,10 @@ string LastCartridgeDirectory;
 string LastMemoryCardDirectory;
 int SavestatesSlot;
 
+// performance display settings
+bool AlwaysShowGraph = false;
+bool AlwaysShowOverlay = false;
+
 
 // =============================================================================
 //      PROGRAM OBJECTS
