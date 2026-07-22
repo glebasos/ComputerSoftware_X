@@ -49,32 +49,38 @@ float gpuHistory[numHistory];
 
 
 // =============================================================================
-//      EFFECTIVE GAME-SPEED METRIC
+//      ON-TIME (REAL-TIME KEEP-UP) METRIC
 // =============================================================================
-// The host presents a steady ~60 FPS whenever the PC can emulate in real time,
-// so a raw framerate readout is useless here - it just sits at 60. What actually
-// matters is how fast the emulated console advances its *game logic*: when a game
-// exceeds the console's per-frame CPU budget it gets cut off each frame and its
-// logic falls behind 60 Hz (the slow-motion you can feel while FPS stays at 60).
-// We measure that by counting, over the last real second, how many emulated
-// frames the guest actually *completed* (reached its vsync-wait instead of being
-// cut off). That count is directly the effective game FPS.
+// A raw host framerate readout is useless here: it just sits at ~60 whenever the
+// PC can emulate in real time. What this measures instead is a *deadline-hit
+// rate*: the console gives the guest CPU a fixed cycle budget per frame (60
+// deadlines/second), and we count how many of those the guest actually MADE -
+// reached its vsync-wait and voluntarily yielded - versus how many it BLEW (ran
+// the whole budget still not done, forced to continue next frame).
+//
+// This is a "is the emulated CPU keeping up with real-time frame deadlines?"
+// gauge, i.e. a slow-motion / real-time-lag detector. It equals perceived game
+// speed ONLY for naive games that tie one game step to one frame's completion
+// (a blown deadline => that step spans 2+ frames => literal slow-motion). Games
+// that decouple speed from per-frame completion (frame-counter-slaved sim,
+// compute/draw split, frameskip) hit ~all deadlines and read ~100% regardless of
+// their visual framerate - which the emulator cannot see from this signal.
 
 namespace PerfMetrics
 {
-    const int CompletionCap = 512;              // plenty for up to ~60/s over 1 s
-    Uint64 CompletionTimes[ CompletionCap ] = {0};
-    int    CompletionHead = 0;                  // next slot to write (circular)
-    int    CompletionCount = 0;                 // valid entries stored
+    const int OnTimeCap = 512;                  // plenty for up to ~60/s over 1 s
+    Uint64 OnTimeTimes[ OnTimeCap ] = {0};      // timestamps of on-time frames
+    int    OnTimeHead = 0;                      // next slot to write (circular)
+    int    OnTimeStored = 0;                    // valid entries stored
 
-    float EffectiveFPS = 0;    // completed emulated frames per real second
-    float SpeedPercent = 0;    // EffectiveFPS as a percentage of the 60 Hz target
+    float OnTimeFPS = 0;       // frames that made their deadline, per real second
+    float OnTimePercent = 0;   // OnTimeFPS as a percentage of the 60 Hz target
 }
 
 // -----------------------------------------------------------------------------
 
 // call this once per emulated frame (after Emulator.RunNextFrame), passing
-// whether the guest finished that frame in time; keeps the "game speed" metric
+// whether the guest made that frame's deadline; keeps the on-time keep-up metric
 void RecordEmulatedFrame( bool Completed )
 {
     using namespace PerfMetrics;
@@ -82,25 +88,25 @@ void RecordEmulatedFrame( bool Completed )
     Uint64 Now = SDL_GetPerformanceCounter();
     Uint64 Frequency = SDL_GetPerformanceFrequency();
 
-    // record the timestamp of every completed (in-budget) frame
+    // record the timestamp of every frame that made its deadline (was in budget)
     if( Completed )
     {
-        CompletionTimes[ CompletionHead ] = Now;
-        CompletionHead = (CompletionHead + 1) % CompletionCap;
-        if( CompletionCount < CompletionCap ) CompletionCount++;
+        OnTimeTimes[ OnTimeHead ] = Now;
+        OnTimeHead = (OnTimeHead + 1) % OnTimeCap;
+        if( OnTimeStored < OnTimeCap ) OnTimeStored++;
     }
 
-    // count how many completions fall within the last real second: that count
-    // is directly the completed-frames-per-second rate (the effective game FPS)
+    // count how many on-time frames fall within the last real second: that count
+    // is directly the on-time-frames-per-second rate (out of the 60 Hz deadline)
     Uint64 WindowStart = Now - Frequency;   // one second ago
     int Recent = 0;
 
-    for( int i = 0; i < CompletionCount; i++ )
-      if( CompletionTimes[i] >= WindowStart )
+    for( int i = 0; i < OnTimeStored; i++ )
+      if( OnTimeTimes[i] >= WindowStart )
         Recent++;
 
-    EffectiveFPS = (float)Recent;
-    SpeedPercent = std::min( 100.0f, EffectiveFPS / 60.0f * 100.0f );
+    OnTimeFPS = (float)Recent;
+    OnTimePercent = std::min( 100.0f, OnTimeFPS / 60.0f * 100.0f );
 }
 
 
@@ -1421,14 +1427,15 @@ void RenderGUI()
             ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing |
             ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings );
 
-        // effective game speed: the real rate at which the console advances its
-        // logic. Drops below 60 (100%) when a game exceeds its CPU budget - the
-        // slowdown you actually feel, even while the host FPS sits at 60.
-        ImVec4 SpeedColor = ImVec4( 0.30f, 1.00f, 0.30f, 1.0f );              // green: full speed
-        if( PerfMetrics::SpeedPercent < 60 )      SpeedColor = ImVec4( 1.00f, 0.30f, 0.30f, 1.0f );  // red
-        else if( PerfMetrics::SpeedPercent < 95 ) SpeedColor = ImVec4( 1.00f, 0.85f, 0.20f, 1.0f );  // yellow
+        // on-time: how many of the 60 per-second frame deadlines the guest CPU
+        // made (finished in budget) vs blew (cut off). Below 100% = the console
+        // is losing its race against the CPU budget - for a naive game that is
+        // literal slow-motion; self-pacing games hold ~100% regardless of fps.
+        ImVec4 OnTimeColor = ImVec4( 0.30f, 1.00f, 0.30f, 1.0f );              // green: keeping up
+        if( PerfMetrics::OnTimePercent < 60 )      OnTimeColor = ImVec4( 1.00f, 0.30f, 0.30f, 1.0f );  // red
+        else if( PerfMetrics::OnTimePercent < 95 ) OnTimeColor = ImVec4( 1.00f, 0.85f, 0.20f, 1.0f );  // yellow
 
-        ImGui::TextColored( SpeedColor, "Game %5.1f fps (%.0f%%)", PerfMetrics::EffectiveFPS, PerfMetrics::SpeedPercent );
+        ImGui::TextColored( OnTimeColor, "On-time %2.0f/60 (%.0f%%)", PerfMetrics::OnTimeFPS, PerfMetrics::OnTimePercent );
 
         // emulated CPU/GPU loads
         ImGui::PlotLines("CPU", cpuHistory, numHistory, 0, NULL, 0, 100, ImVec2(200,50));

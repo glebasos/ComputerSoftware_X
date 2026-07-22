@@ -94,7 +94,7 @@ surface the StringFileInfo fields rcedit writes — verify with
 Adds an on-screen CPU/GPU performance graph, tracks peak (high-water) CPU/GPU load,
 and removes the "pause emulator while GUI is open" behavior.
 
-### Effective "game speed" overlay
+### "On-time" (real-time keep-up) overlay
 
 A raw host-FPS readout is useless here: the emulator presents a steady ~60 FPS
 whenever the PC can emulate in real time (vsync + the 60 Hz catch-up loop), so it
@@ -102,25 +102,35 @@ just sits at 60 and never reflects the slowdown you feel. (An earlier version al
 showed host FPS / 1% low / frametime; those were removed for exactly this reason —
 they pinned at 60 / ~60 / 16.6 ms and were misleading.)
 
-The overlay instead shows the **effective game speed** (`Game 20.0 fps (33%)`) —
-how fast the emulated console actually advances its *game logic*:
+The overlay shows an **on-time (deadline-hit) rate** (`On-time 20/60 (33%)`) —
+**not** game speed. **Precise definition:** the console gives the guest CPU a
+fixed cycle budget per frame (`Constants::CyclesPerFrame` — 60 deadlines/second);
+the metric counts how many of those the guest *made* (reached its vsync-wait and
+yielded) versus *blew* (ran the whole budget still not done, cut off and forced to
+continue next frame). It is a "is the emulated CPU keeping up with real-time frame
+deadlines?" gauge — a slow-motion / real-time-lag detector.
 
-- The console hard-caps guest execution at `Constants::CyclesPerFrame` per frame
-  ([V32Console.cpp](DesktopEmulator/ConsoleLogic/V32Console.cpp), `RunNextFrame`).
-  A game that wants more (e.g. a Doom port) gets cut off each frame and resumes
-  next frame, so the console still outputs 60 FPS while the game logic runs in
-  slow motion — faithful to real hardware. Host FPS stays ~60; CPU load pegs 100%.
+**It equals perceived game speed only for naive games** that tie one game step to
+one frame's completion (a blown deadline → that step spans 2+ frames → literal
+slow-motion; e.g. the basic Doom build reads ~33% at 1/3 speed). Games that
+decouple speed from per-frame completion — frame-counter-slaved sim + compute/draw
+split + frameskip, like VirconDoom's `game30`/`gameauto` ROMs — hit ~all deadlines
+and read **~100% regardless of their visual framerate**, which this signal cannot
+see. For those, the game's own VS/SKP debug HUD is the visual-framerate indicator.
+See `E:\Claude\Projects\Vircon32\VirconDoom` and its CLAUDE.md.
+
+Implementation:
 - `V32Console::LastFrameCompleted` (set in `RunNextFrame`, getter
   `GetLastFrameCompleted()`) is `false` when the cycle cap is hit without the CPU
-  reaching its vsync-wait — i.e. the guest was cut off / over budget.
+  reaching its vsync-wait — i.e. the guest missed the deadline / was cut off.
 - `RecordEmulatedFrame(bool)` in `GUI.cpp` (called from `Main.cpp` after each
-  `Emulator.RunNextFrame()`) timestamps every *completed* frame and counts how
-  many fall in the last real second → completed-frames-per-second = effective
-  FPS; `% = EffectiveFPS/60`. Captures BOTH console CPU overload and a host too
-  slow to emulate 60/s. Reads ~60/100% when healthy, drops on overload.
+  `Emulator.RunNextFrame()`) timestamps every on-time frame and counts how many
+  fall in the last real second → `OnTimeFPS` (out of 60); `OnTimePercent =
+  OnTimeFPS/60`. Captures both console CPU overrun and a host too slow to emulate
+  60/s. Reads ~60/100% when keeping up, drops when the CPU is cut off.
 - Rendered inside the existing `ShowGraph` corner overlay in `RenderGUI` (one
   colored text line above the CPU/GPU plots) — reuses the existing graph gating,
-  no new toggle. Note: the window fills over ~1 s, so `Game` ramps from 0% at
+  no new toggle. Note: the window fills over ~1 s, so it ramps from 0% at
   power-on and dips to 0% for ~1 s after any pause/dialog (expected).
 
 ### Performance-display options (Options menu)
