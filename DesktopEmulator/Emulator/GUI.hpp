@@ -70,6 +70,7 @@ void GUI_SaveState();
 bool GUIMustBeDrawn();
 void RenderGUI();
 void ShowEmulatorWindow();
+void RecordEmulatedFrame( bool Completed );
 
 
 // *****************************************************************************

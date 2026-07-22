@@ -62,7 +62,8 @@ namespace V32
         // initial loads are 0
         LastCPULoads[ 0 ] = LastCPULoads[ 1 ] = LastCPULoads[ 2 ] = 0;
         LastGPULoads[ 0 ] = LastGPULoads[ 1 ] = LastGPULoads[ 2 ] = 0;
-        
+        LastFrameCompleted = true;
+
         // do NOT reset until power on
     }
     
@@ -124,6 +125,7 @@ namespace V32
         // loads become 0 on a reset
         LastCPULoads[ 0 ] = LastCPULoads[ 1 ] = LastCPULoads[ 2 ] = 0;
         LastGPULoads[ 0 ] = LastGPULoads[ 1 ] = LastGPULoads[ 2 ] = 0;
+        LastFrameCompleted = true;
     }
     
     // -----------------------------------------------------------------------------
@@ -149,6 +151,9 @@ namespace V32
         GamepadController.ChangeFrame();
         
         // STEP 2: Run a frame's worth of cycles
+        // (assume the frame completes unless the cycle cap is reached)
+        LastFrameCompleted = true;
+
         try
         {
             for( int i = 0; i < Constants::CyclesPerFrame; i++ )
@@ -156,7 +161,13 @@ namespace V32
                 // end loop early when CPU is set to wait
                 if( CPU.Waiting || CPU.Halted )
                   break;
-                
+
+                // if we exhaust the whole cycle budget without the CPU
+                // reaching its vsync-wait, the guest was cut off mid-work:
+                // it is over budget and this frame did not fully advance
+                if( i == Constants::CyclesPerFrame - 1 )
+                  LastFrameCompleted = false;
+
                 // only these components need to
                 // be notified of each CPU cycle
                 Timer.RunNextCycle();
@@ -232,6 +243,16 @@ namespace V32
     float V32Console::GetGPUHigh()
     {
       return LastGPULoads[ 2 ];
+    }
+
+    // -----------------------------------------------------------------------------
+
+    // true if the guest finished its last frame in time (reached the
+    // vsync-wait or halted); false if it was cut off by the cycle cap,
+    // meaning the game is over budget and advancing slower than 60 Hz
+    bool V32Console::GetLastFrameCompleted()
+    {
+      return LastFrameCompleted;
     }
     
     

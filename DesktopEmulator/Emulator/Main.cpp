@@ -502,6 +502,10 @@ int main( int NumberOfArguments, char* Arguments[] )
                     // run another frame
                     Emulator.RunNextFrame();
                     PendingFrames -= 1;
+
+                    // track effective game speed: did the guest finish this
+                    // frame in time, or was it cut off (over CPU budget)?
+                    RecordEmulatedFrame( Console.GetLastFrameCompleted() );
                 }
             }
             
@@ -516,7 +520,7 @@ int main( int NumberOfArguments, char* Arguments[] )
             
             // (3) Show updates on screen
             SDL_GL_SwapWindow( Video.GetWindow() );
-            
+
             // (4) Show message boxes when needed
             ShowDelayedMessageBox();
         }

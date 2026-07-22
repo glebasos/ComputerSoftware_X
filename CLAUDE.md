@@ -94,6 +94,35 @@ surface the StringFileInfo fields rcedit writes — verify with
 Adds an on-screen CPU/GPU performance graph, tracks peak (high-water) CPU/GPU load,
 and removes the "pause emulator while GUI is open" behavior.
 
+### Effective "game speed" overlay
+
+A raw host-FPS readout is useless here: the emulator presents a steady ~60 FPS
+whenever the PC can emulate in real time (vsync + the 60 Hz catch-up loop), so it
+just sits at 60 and never reflects the slowdown you feel. (An earlier version also
+showed host FPS / 1% low / frametime; those were removed for exactly this reason —
+they pinned at 60 / ~60 / 16.6 ms and were misleading.)
+
+The overlay instead shows the **effective game speed** (`Game 20.0 fps (33%)`) —
+how fast the emulated console actually advances its *game logic*:
+
+- The console hard-caps guest execution at `Constants::CyclesPerFrame` per frame
+  ([V32Console.cpp](DesktopEmulator/ConsoleLogic/V32Console.cpp), `RunNextFrame`).
+  A game that wants more (e.g. a Doom port) gets cut off each frame and resumes
+  next frame, so the console still outputs 60 FPS while the game logic runs in
+  slow motion — faithful to real hardware. Host FPS stays ~60; CPU load pegs 100%.
+- `V32Console::LastFrameCompleted` (set in `RunNextFrame`, getter
+  `GetLastFrameCompleted()`) is `false` when the cycle cap is hit without the CPU
+  reaching its vsync-wait — i.e. the guest was cut off / over budget.
+- `RecordEmulatedFrame(bool)` in `GUI.cpp` (called from `Main.cpp` after each
+  `Emulator.RunNextFrame()`) timestamps every *completed* frame and counts how
+  many fall in the last real second → completed-frames-per-second = effective
+  FPS; `% = EffectiveFPS/60`. Captures BOTH console CPU overload and a host too
+  slow to emulate 60/s. Reads ~60/100% when healthy, drops on overload.
+- Rendered inside the existing `ShowGraph` corner overlay in `RenderGUI` (one
+  colored text line above the CPU/GPU plots) — reuses the existing graph gating,
+  no new toggle. Note: the window fills over ~1 s, so `Game` ramps from 0% at
+  power-on and dips to 0% for ~1 s after any pause/dialog (expected).
+
 ### Performance-display options (Options menu)
 
 Two persisted toggles under the Options menu, both default off:

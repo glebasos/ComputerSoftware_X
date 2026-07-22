@@ -21,6 +21,7 @@
     // include C/C++ headers
     #include <time.h>               // [ ANSI C ] Time and date
     #include <stdexcept>            // [ C++ STL ] Exceptions
+    #include <algorithm>            // [ C++ STL ] Algorithms (min)
     
     // include osdialog headers
     #include <osdialog/osdialog.h>  // [ Dear ImGui ] Main header
@@ -45,6 +46,62 @@
 const int numHistory = 500;
 float cpuHistory[numHistory];
 float gpuHistory[numHistory];
+
+
+// =============================================================================
+//      EFFECTIVE GAME-SPEED METRIC
+// =============================================================================
+// The host presents a steady ~60 FPS whenever the PC can emulate in real time,
+// so a raw framerate readout is useless here - it just sits at 60. What actually
+// matters is how fast the emulated console advances its *game logic*: when a game
+// exceeds the console's per-frame CPU budget it gets cut off each frame and its
+// logic falls behind 60 Hz (the slow-motion you can feel while FPS stays at 60).
+// We measure that by counting, over the last real second, how many emulated
+// frames the guest actually *completed* (reached its vsync-wait instead of being
+// cut off). That count is directly the effective game FPS.
+
+namespace PerfMetrics
+{
+    const int CompletionCap = 512;              // plenty for up to ~60/s over 1 s
+    Uint64 CompletionTimes[ CompletionCap ] = {0};
+    int    CompletionHead = 0;                  // next slot to write (circular)
+    int    CompletionCount = 0;                 // valid entries stored
+
+    float EffectiveFPS = 0;    // completed emulated frames per real second
+    float SpeedPercent = 0;    // EffectiveFPS as a percentage of the 60 Hz target
+}
+
+// -----------------------------------------------------------------------------
+
+// call this once per emulated frame (after Emulator.RunNextFrame), passing
+// whether the guest finished that frame in time; keeps the "game speed" metric
+void RecordEmulatedFrame( bool Completed )
+{
+    using namespace PerfMetrics;
+
+    Uint64 Now = SDL_GetPerformanceCounter();
+    Uint64 Frequency = SDL_GetPerformanceFrequency();
+
+    // record the timestamp of every completed (in-budget) frame
+    if( Completed )
+    {
+        CompletionTimes[ CompletionHead ] = Now;
+        CompletionHead = (CompletionHead + 1) % CompletionCap;
+        if( CompletionCount < CompletionCap ) CompletionCount++;
+    }
+
+    // count how many completions fall within the last real second: that count
+    // is directly the completed-frames-per-second rate (the effective game FPS)
+    Uint64 WindowStart = Now - Frequency;   // one second ago
+    int Recent = 0;
+
+    for( int i = 0; i < CompletionCount; i++ )
+      if( CompletionTimes[i] >= WindowStart )
+        Recent++;
+
+    EffectiveFPS = (float)Recent;
+    SpeedPercent = std::min( 100.0f, EffectiveFPS / 60.0f * 100.0f );
+}
 
 
 // =============================================================================
@@ -1363,6 +1420,17 @@ void RenderGUI()
             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
             ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing |
             ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings );
+
+        // effective game speed: the real rate at which the console advances its
+        // logic. Drops below 60 (100%) when a game exceeds its CPU budget - the
+        // slowdown you actually feel, even while the host FPS sits at 60.
+        ImVec4 SpeedColor = ImVec4( 0.30f, 1.00f, 0.30f, 1.0f );              // green: full speed
+        if( PerfMetrics::SpeedPercent < 60 )      SpeedColor = ImVec4( 1.00f, 0.30f, 0.30f, 1.0f );  // red
+        else if( PerfMetrics::SpeedPercent < 95 ) SpeedColor = ImVec4( 1.00f, 0.85f, 0.20f, 1.0f );  // yellow
+
+        ImGui::TextColored( SpeedColor, "Game %5.1f fps (%.0f%%)", PerfMetrics::EffectiveFPS, PerfMetrics::SpeedPercent );
+
+        // emulated CPU/GPU loads
         ImGui::PlotLines("CPU", cpuHistory, numHistory, 0, NULL, 0, 100, ImVec2(200,50));
         ImGui::PlotLines("GPU", gpuHistory, numHistory, 0, NULL, 0, 100, ImVec2(200,50));
         ImGui::End();

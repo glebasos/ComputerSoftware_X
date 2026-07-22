@@ -62,6 +62,11 @@ namespace V32
             // performance info (given in %)
             float LastCPULoads[ 3 ];
             float LastGPULoads[ 3 ];
+
+            // whether the guest finished its last frame's work (reached the
+            // vsync-wait or halted) instead of being cut off by the cycle cap;
+            // when false, the game is over budget and effectively running slow
+            bool LastFrameCompleted;
             
         public:
             
@@ -85,6 +90,7 @@ namespace V32
             float GetGPULoad();
             float GetCPUHigh();
             float GetGPUHigh();
+            bool GetLastFrameCompleted();
 			void ResetMaxCpuGpuUsage();
             
             // bios management
